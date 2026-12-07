@@ -1,0 +1,318 @@
+<?xml version="1.0" encoding="UTF-8"?><sqlb_project><db path="saferoad.db" readonly="0" foreign_keys="1" case_sensitive_like="0" temp_store="0" wal_autocheckpoint="1000" synchronous="2"/><attached/><window><main_tabs open="structure browser pragmas query" current="3"/></window><tab_structure><column_width id="0" width="300"/><column_width id="1" width="0"/><column_width id="2" width="100"/><column_width id="3" width="1554"/><column_width id="4" width="0"/><expanded_item id="0" parent="1"/><expanded_item id="1" parent="1"/><expanded_item id="2" parent="1"/><expanded_item id="3" parent="1"/></tab_structure><tab_browse><table title="claims" custom_title="0" dock_id="1" table="4,6:mainclaims"/><dock_state state="000000ff00000000fd0000000100000002000003a700000387fc0100000001fb000000160064006f0063006b00420072006f00770073006500310100000000000003a70000013300ffffff000002690000000000000004000000040000000800000008fc00000000"/><default_encoding codec=""/><browse_table_settings><table schema="main" name="claims" show_row_id="0" encoding="" plot_x_axis="" unlock_view_pk="_rowid_" freeze_columns="0"><sort/><column_widths><column index="1" value="63"/><column index="2" value="63"/><column index="3" value="87"/><column index="4" value="91"/><column index="5" value="167"/><column index="6" value="117"/><column index="7" value="111"/><column index="8" value="71"/><column index="9" value="105"/></column_widths><filter_values/><conditional_formats/><row_id_formats/><display_formats/><hidden_columns/><plot_y_axes/><global_filter/></table></browse_table_settings></tab_browse><tab_sql><sql name="SQL 1*">-- 1. Policy dates
+SELECT MIN(start_date), MAX(start_date) FROM policies;
+-- 2. Policies by vehicle type
+SELECT vehicle_type, COUNT(*) AS n
+FROM policies
+GROUP BY vehicle_type
+ORDER BY n DESC;
+-- 3. Claims by status
+SELECT status, COUNT(*) AS n
+FROM claims
+GROUP BY status;
+-- 4. Total premium written and total claims paid
+SELECT
+    (SELECT SUM(annual_premium_ngn) FROM policies) AS total_premium_ngn,
+    (SELECT SUM(paid_amount_ngn) FROM claims) AS total_paid_ngn;
+	-- ============================================================
+-- Q1: Portfolio Health by Vehicle Type
+-- Business question: Which vehicle segments are profitable and
+-- which are losing money?
+-- Approach: Aggregate policies and claims in separate CTEs so
+-- premium is not double-counted when a policy has several claims.
+-- Frequency = claims per 100 policies. Severity = average paid
+-- claim. Loss ratio = paid claims / premium written.
+-- Open and rejected claims contribute 0 to paid amounts.
+-- Result: (fill in after running)
+-- ============================================================
+WITH pol AS (
+    SELECT vehicle_type,
+           COUNT(*) AS policies,
+           SUM(annual_premium_ngn) AS premium_ngn
+    FROM policies
+    GROUP BY vehicle_type
+),
+clm AS (
+    SELECT p.vehicle_type,
+           COUNT(*) AS claims,
+           SUM(CASE WHEN c.status = 'Paid' THEN 1 ELSE 0 END) AS paid_claims,
+           SUM(CASE WHEN c.status = 'Paid' THEN c.paid_amount_ngn ELSE 0 END) AS paid_ngn
+    FROM claims c
+    JOIN policies p ON p.policy_id = c.policy_id
+    GROUP BY p.vehicle_type
+)
+SELECT
+    pol.vehicle_type,
+    pol.policies,
+    pol.premium_ngn,
+    clm.claims,
+    ROUND(100.0 * clm.claims / pol.policies, 1) AS claims_per_100_policies,
+    ROUND(1.0 * clm.paid_ngn / clm.paid_claims) AS avg_paid_claim_ngn,
+    clm.paid_ngn,
+    ROUND(100.0 * clm.paid_ngn / pol.premium_ngn, 1) AS loss_ratio_pct
+FROM pol
+LEFT JOIN clm USING (vehicle_type)
+ORDER BY loss_ratio_pct DESC;
+-- ============================================================
+-- Q2a: Risk by Vehicle Type and Cover Type
+-- Business question: Which exact segments lose the most money?
+-- Approach: Loss ratio and claim frequency for each vehicle type
+-- and cover type combination, ranked with RANK(). Policies and
+-- claims are aggregated in separate CTEs to avoid double-counting
+-- premium. Note: small segments (e.g. Motorcycle Comprehensive)
+-- give less reliable ratios.
+-- Result: (fill in after running)
+-- ============================================================
+WITH pol AS (
+    SELECT vehicle_type, cover_type,
+           COUNT(*) AS policies,
+           SUM(annual_premium_ngn) AS premium_ngn
+    FROM policies
+    GROUP BY vehicle_type, cover_type
+),
+clm AS (
+    SELECT p.vehicle_type, p.cover_type,
+           COUNT(*) AS claims,
+           SUM(CASE WHEN c.status = 'Paid' THEN c.paid_amount_ngn ELSE 0 END) AS paid_ngn
+    FROM claims c
+    JOIN policies p ON p.policy_id = c.policy_id
+    GROUP BY p.vehicle_type, p.cover_type
+)
+SELECT
+    pol.vehicle_type,
+    pol.cover_type,
+    pol.policies,
+    COALESCE(clm.claims, 0) AS claims,
+    ROUND(100.0 * COALESCE(clm.claims, 0) / pol.policies, 1) AS claims_per_100_policies,
+    ROUND(100.0 * COALESCE(clm.paid_ngn, 0) / pol.premium_ngn, 1) AS loss_ratio_pct,
+    RANK() OVER (ORDER BY 1.0 * COALESCE(clm.paid_ngn, 0) / pol.premium_ngn DESC) AS risk_rank
+FROM pol
+LEFT JOIN clm USING (vehicle_type, cover_type)
+ORDER BY risk_rank;
+-- ============================================================
+-- Q2b: Risk by State
+-- Business question: Which states are unprofitable?
+-- Approach: Loss ratio and claim frequency per state.
+-- Result: (fill in after running)
+-- ============================================================
+WITH pol AS (
+    SELECT state, COUNT(*) AS policies, SUM(annual_premium_ngn) AS premium_ngn
+    FROM policies
+    GROUP BY state
+),
+clm AS (
+    SELECT p.state, COUNT(*) AS claims,
+           SUM(CASE WHEN c.status = 'Paid' THEN c.paid_amount_ngn ELSE 0 END) AS paid_ngn
+    FROM claims c
+    JOIN policies p ON p.policy_id = c.policy_id
+    GROUP BY p.state
+)
+SELECT
+    pol.state,
+    pol.policies,
+    clm.claims,
+    ROUND(100.0 * clm.claims / pol.policies, 1) AS claims_per_100_policies,
+    ROUND(100.0 * clm.paid_ngn / pol.premium_ngn, 1) AS loss_ratio_pct
+FROM pol
+JOIN clm USING (state)
+ORDER BY loss_ratio_pct DESC;
+-- ============================================================
+-- Q2c: Claim Frequency by Driver Age
+-- Business question: Do younger drivers claim more often?
+-- Approach: Group customers into age bands and compare claims per
+-- 100 policies. LEFT JOIN keeps policies with no claims in the count.
+-- Result: (fill in after running)
+-- ============================================================
+WITH base AS (
+    SELECT policy_id,
+           CASE WHEN customer_age &lt; 25 THEN '1. Under 25'
+                WHEN customer_age &lt;= 40 THEN '2. 25-40'
+                WHEN customer_age &lt;= 60 THEN '3. 41-60'
+                ELSE '4. Over 60' END AS age_band
+    FROM policies
+),
+cnt AS (
+    SELECT b.age_band,
+           COUNT(DISTINCT b.policy_id) AS policies,
+           COUNT(c.claim_id) AS claims
+    FROM base b
+    LEFT JOIN claims c ON c.policy_id = b.policy_id
+    GROUP BY b.age_band
+)
+SELECT age_band, policies, claims,
+       ROUND(100.0 * claims / policies, 1) AS claims_per_100_policies
+FROM cnt
+ORDER BY age_band;
+-- ============================================================
+-- Q3a: Settlement Speed by State
+-- Business question: Which states are slowest at settling claims?
+-- Approach: For settled claims (Paid or Rejected), compare average
+-- settlement days, the share taking over 30 days, and the
+-- rejection rate by state. Open claims are excluded because they
+-- have no settlement time yet.
+-- Result: (fill in after running)
+-- ============================================================
+SELECT
+    p.state,
+    COUNT(*) AS settled_claims,
+    ROUND(AVG(c.settlement_days), 1) AS avg_days,
+    ROUND(100.0 * SUM(CASE WHEN c.settlement_days &gt; 30 THEN 1 ELSE 0 END) / COUNT(*), 1)
+        AS pct_over_30_days,
+    ROUND(100.0 * SUM(CASE WHEN c.status = 'Rejected' THEN 1 ELSE 0 END) / COUNT(*), 1)
+        AS rejection_rate_pct
+FROM claims c
+JOIN policies p ON p.policy_id = c.policy_id
+WHERE c.status IN ('Paid', 'Rejected')
+GROUP BY p.state
+ORDER BY avg_days DESC;
+-- ============================================================
+-- Q3b: Settlement Speed by Claim Type
+-- Business question: Which claim types take longest to settle,
+-- and how do they compare with the portfolio average?
+-- Approach: Average settlement days per claim type, with the
+-- portfolio average calculated by a window function (SUM() OVER ())
+-- for comparison.
+-- Result: (fill in after running)
+-- ============================================================
+WITH t AS (
+    SELECT claim_type,
+           COUNT(*) AS settled_claims,
+           SUM(settlement_days) AS total_days,
+           SUM(CASE WHEN settlement_days &gt; 30 THEN 1 ELSE 0 END) AS over_30
+    FROM claims
+    WHERE status IN ('Paid', 'Rejected')
+    GROUP BY claim_type
+)
+SELECT
+    claim_type,
+    settled_claims,
+    ROUND(1.0 * total_days / settled_claims, 1) AS avg_days,
+    ROUND(1.0 * SUM(total_days) OVER () / SUM(settled_claims) OVER (), 1) AS portfolio_avg_days,
+    ROUND(100.0 * over_30 / settled_claims, 1) AS pct_over_30_days
+FROM t
+ORDER BY avg_days DESC;
+-- ============================================================
+-- Q4a: Early Large Claims by Sales Channel
+-- Business question: Which sales channels produce suspicious
+-- early claims?
+-- Approach: Flag claims where the loss happened within 30 days of
+-- the policy start AND the claim is at least 80% of the sum
+-- insured. Compare flagged claims per 1,000 policies sold by
+-- channel. This is a red flag for review, not proof of fraud.
+-- Result: (fill in after running)
+-- ============================================================
+WITH flagged AS (
+    SELECT c.claim_id, p.channel
+    FROM claims c
+    JOIN policies p ON p.policy_id = c.policy_id
+    WHERE julianday(c.loss_date) - julianday(p.start_date) &lt;= 30
+      AND c.claim_amount_ngn &gt;= 0.8 * p.sum_insured_ngn
+),
+ch AS (
+    SELECT channel, COUNT(*) AS policies
+    FROM policies
+    GROUP BY channel
+)
+SELECT
+    ch.channel,
+    ch.policies,
+    COUNT(f.claim_id) AS flagged_claims,
+    ROUND(1000.0 * COUNT(f.claim_id) / ch.policies, 1) AS flagged_per_1000_policies,
+    ROUND(100.0 * COUNT(f.claim_id) / SUM(COUNT(f.claim_id)) OVER (), 1) AS share_of_flagged_pct
+FROM ch
+LEFT JOIN flagged f ON f.channel = ch.channel
+GROUP BY ch.channel, ch.policies
+ORDER BY flagged_per_1000_policies DESC;
+-- ============================================================
+-- Q4b: Cost of Early Large Claims
+-- Business question: How much do flagged claims cost, and how are
+-- they handled compared with other claims?
+-- Approach: Tag each claim as 'Flagged early claim' or 'Other
+-- claims' with the same rule as Q4a, then compare count, average
+-- claim size, total paid and rejection rate.
+-- Result: (fill in after running)
+-- ============================================================
+WITH tagged AS (
+    SELECT c.*,
+           CASE WHEN julianday(c.loss_date) - julianday(p.start_date) &lt;= 30
+                 AND c.claim_amount_ngn &gt;= 0.8 * p.sum_insured_ngn
+                THEN 'Flagged early claim' ELSE 'Other claims' END AS grp
+    FROM claims c
+    JOIN policies p ON p.policy_id = c.policy_id
+)
+SELECT
+    grp,
+    COUNT(*) AS claims,
+    ROUND(AVG(claim_amount_ngn)) AS avg_claimed_ngn,
+    ROUND(SUM(CASE WHEN status = 'Paid' THEN paid_amount_ngn ELSE 0 END)) AS total_paid_ngn,
+    ROUND(100.0 * SUM(CASE WHEN status = 'Rejected' THEN 1 ELSE 0 END) / COUNT(*), 1) AS rejected_pct
+FROM tagged
+GROUP BY grp;
+-- ============================================================
+-- Q5a: Renewal Rate by Premium Change
+-- Business question: How much does a premium increase reduce
+-- renewals, and how much premium is lost?
+-- Approach: Group renewal quotes into premium-change bands and
+-- compare renewal rates and the quoted premium of customers who
+-- did not renew.
+-- Result: (fill in after running)
+-- ============================================================
+SELECT
+    CASE WHEN premium_change_pct &lt; 0 THEN '1. Decrease'
+         WHEN premium_change_pct &lt;= 10 THEN '2. Increase 0-10%'
+         WHEN premium_change_pct &lt;= 20 THEN '3. Increase 10-20%'
+         ELSE '4. Increase over 20%' END AS premium_change_band,
+    COUNT(*) AS policies,
+    ROUND(100.0 * SUM(CASE WHEN renewed = 'Yes' THEN 1 ELSE 0 END) / COUNT(*), 1)
+        AS renewal_rate_pct,
+    ROUND(SUM(CASE WHEN renewed = 'No' THEN renewal_premium_ngn ELSE 0 END))
+        AS premium_lost_ngn
+FROM renewals
+GROUP BY premium_change_band
+ORDER BY premium_change_band;
+-- ============================================================
+-- Q5b: Renewal Rate by Claim Experience
+-- Business question: Do slow settlements and rejected claims make
+-- customers leave?
+-- Approach: Classify each policy by its worst claim experience
+-- (rejected &gt; slow settlement over 30 days &gt; other claim &gt; no
+-- claim), then compare renewal rates.
+-- Result: (fill in after running)
+-- ============================================================
+WITH exp AS (
+    SELECT p.policy_id,
+           CASE WHEN SUM(CASE WHEN c.status = 'Rejected' THEN 1 ELSE 0 END) &gt; 0
+                    THEN '3. Had a rejected claim'
+                WHEN SUM(CASE WHEN c.status = 'Paid' AND c.settlement_days &gt; 30
+                              THEN 1 ELSE 0 END) &gt; 0
+                    THEN '2. Slow settlement (&gt;30 days)'
+                WHEN COUNT(c.claim_id) &gt; 0
+                    THEN '1. Claim settled within 30 days or open'
+                ELSE '0. No claims' END AS experience
+    FROM policies p
+    LEFT JOIN claims c ON c.policy_id = p.policy_id
+    GROUP BY p.policy_id
+)
+SELECT
+    e.experience,
+    COUNT(*) AS policies,
+    ROUND(100.0 * SUM(CASE WHEN r.renewed = 'Yes' THEN 1 ELSE 0 END) / COUNT(*), 1)
+        AS renewal_rate_pct
+FROM exp e
+JOIN renewals r ON r.policy_id = e.policy_id
+GROUP BY e.experience
+ORDER BY e.experience;
+-- ============================================================
+-- Q5c: Renewal Rate by Sales Channel
+-- Business question: Which channels keep customers best?
+-- Approach: Renewal rate per channel.
+-- Result: (fill in after running)
+-- ============================================================
+SELECT
+    p.channel,
+    COUNT(*) AS policies,
+    ROUND(100.0 * SUM(CASE WHEN r.renewed = 'Yes' THEN 1 ELSE 0 END) / COUNT(*), 1)
+        AS renewal_rate_pct
+FROM renewals r
+JOIN policies p ON p.policy_id = r.policy_id
+GROUP BY p.channel
+ORDER BY renewal_rate_pct DESC;</sql><current_tab id="0"/></tab_sql></sqlb_project>
