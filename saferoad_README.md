@@ -45,7 +45,7 @@ SafeRoad wrote 8,000 motor policies in 2025 (₦1.23bn in premium), but paid out
 
 | Portfolio & Profitability | Claims & Retention |
 |---|---|
-| ![Page 1](images/page1_portfolio_profitability.png) | ![Page 2](images/page2_claims_retention.png) |
+| ![Page 1](page1_portfolio_profitability.png) | ![Page 2](page2_claims_retention.png) |
 
 Page 1 shows KPI cards plus loss ratio by vehicle type and state, with a 100% break-even line, and claims by type. Page 2 shows settlement time by claim type, flagged early claims by channel, and renewal rates by premium increase and by claim experience, with slicers for state, vehicle type and channel.
 
