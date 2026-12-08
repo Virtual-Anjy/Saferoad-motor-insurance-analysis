@@ -62,17 +62,17 @@ Page 1 shows KPI cards plus loss ratio by vehicle type and state, with a 100% br
 - The 8 open claims have no paid amount or settlement time yet, so they are excluded from paid totals and settlement averages.
 - SQL uses CTEs, joins, `CASE WHEN`, `RANK()` and a window function (`SUM() OVER`). Dashboard measures were reconciled against the SQL results.
 
-## 6. Repository contents
-
+  
+## 6 . Repository Contents
 | File | Description |
 |---|---|
 | `generate_saferoad_data.py` | Generates the synthetic dataset |
 | `saferoad.db` | SQLite database |
 | `policies.csv`, `claims.csv`, `renewals.csv` | CSV exports of the three tables |
 | `analysis.sql` | The analysis queries, commented |
-| `findings.md` | Question and answer for each analysis |
+| `SafeRoad Insurance Findings.md` | Question and answer for each analysis |
 | `saferoad_dashboard.pbix` | Power BI dashboard (two pages) |
-| `images/` | Dashboard screenshots |
+| `page1_portfolio_profitability.png`, `page2_claims_retention.png` | Dashboard screenshots |
 
 ## 7. Reproduce it
 
